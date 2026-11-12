@@ -17,11 +17,13 @@ let scanTimer;
 
 scanPage();
 
-const observer = new MutationObserver(() => {
+const observer = new MutationObserver(scheduleScan);
+observer.observe(document.documentElement, { childList: true, subtree: true });
+
+function scheduleScan() {
   clearTimeout(scanTimer);
   scanTimer = setTimeout(scanPage, 200);
-});
-observer.observe(document.documentElement, { childList: true, subtree: true });
+}
 
 chrome.runtime.onMessage.addListener((request, _sender, sendResponse) => {
   if (request?.type !== "inspectMarker") return;
@@ -64,11 +66,19 @@ function scanPage() {
 
   // Reactive sites such as DLsite can replace a product gallery after the
   // initial lookup. Restore a confirmed marker without another API request.
+  const markedTargets = new Set();
   for (const gallery of galleries) {
     const found = foundResults.get(gallery.url);
-    if (found && !gallery.target.querySelector(":scope > .lrr-gallery-marker")) {
-      addMarker(gallery.target, found.archiveId, found.matchType);
-    }
+    if (!found) continue;
+    addMarker(gallery.target, found.archiveId, found.matchType);
+    markedTargets.add(gallery.target);
+  }
+
+  for (const marker of document.querySelectorAll(".lrr-gallery-marker")) {
+    const target = marker.parentElement;
+    if (markedTargets.has(target)) continue;
+    marker.remove();
+    target.classList.remove("lrr-gallery-marker-target");
   }
 
   const unchecked = galleries.filter(({ url }) => !checkedUrls.has(url));
@@ -102,6 +112,7 @@ async function checkGallery(gallery) {
   if (result?.exists) {
     foundResults.set(gallery.url, result);
     addMarker(gallery.target, result.archiveId, result.matchType);
+    scheduleScan();
   } else {
     gallery.target.dataset.lrrMarkerState = result?.error ? "error" : "missing";
   }
