@@ -267,32 +267,19 @@ function sourceUrlVariants(url) {
     values.add(candidate.replace(/^https?:\/\//, "").replace(/\/$/, ""));
   };
 
-  addSpellings(url);
-
   // Storefronts and localized sites often append locale, affiliate, tracking,
   // or session query parameters after navigation. Source tags generally keep
   // the stable product URL, so always try the same URL without its query.
-  if (parsed.search) {
-    const withoutQuery = new URL(parsed.href);
-    withoutQuery.search = "";
-    addSpellings(withoutQuery.href);
-  }
+  const swapped = parsed.hostname.startsWith("www.")
+    ? url.replace("://www.", "://")
+    : url.replace("://", "://www.");
 
-  if (parsed.hostname.startsWith("www.")) {
-    addSpellings(url.replace("://www.", "://"));
+  for (const variant of [url, swapped]) {
+    addSpellings(variant);
     if (parsed.search) {
-      const withoutQueryAndWww = new URL(parsed.href);
-      withoutQueryAndWww.hostname = withoutQueryAndWww.hostname.replace(/^www\./, "");
-      withoutQueryAndWww.search = "";
-      addSpellings(withoutQueryAndWww.href);
-    }
-  } else {
-    addSpellings(url.replace("://", "://www."));
-    if (parsed.search) {
-      const withoutQueryWithWww = new URL(parsed.href);
-      withoutQueryWithWww.hostname = `www.${withoutQueryWithWww.hostname}`;
-      withoutQueryWithWww.search = "";
-      addSpellings(withoutQueryWithWww.href);
+      const withoutQuery = new URL(variant);
+      withoutQuery.search = "";
+      addSpellings(withoutQuery.href);
     }
   }
 
