@@ -10,11 +10,6 @@
   overflow: visible !important;
 }
 
-#gd1 > .lrr-gallery-marker {
-  right: 6px;
-  top: 6px;
-}
-
 .lrr-gallery-marker {
   align-items: center;
   background: #18a34a;

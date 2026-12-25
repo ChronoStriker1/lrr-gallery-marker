@@ -27,42 +27,6 @@ const observer = new MutationObserver(() => {
 observer.observe(document.documentElement, { childList: true, subtree: true });
 window.addEventListener("popstate", scanPage);
 
-chrome.runtime.onMessage.addListener((request, _sender, sendResponse) => {
-  if (request?.type !== "inspectMarker") return;
-  const marker = document.querySelector(".lrr-gallery-marker");
-  const target = marker?.parentElement;
-  const markerRect = marker?.getBoundingClientRect();
-  const targetRect = target?.getBoundingClientRect();
-  sendResponse({
-    url: location.href,
-    marker: Boolean(marker),
-    markerText: marker?.title || "",
-    markerRect: markerRect && rectDetails(markerRect),
-    target: target && {
-      tag: target.tagName,
-      id: target.id,
-      className: String(target.className || ""),
-      rect: rectDetails(targetRect),
-      overflow: getComputedStyle(target).overflow,
-      visibility: getComputedStyle(target).visibility,
-      display: getComputedStyle(target).display
-    },
-    pageState: findDetailTarget()?.dataset.lrrMarkerState || ""
-  });
-  return true;
-});
-
-function rectDetails(rect) {
-  return {
-    top: Math.round(rect.top),
-    right: Math.round(rect.right),
-    bottom: Math.round(rect.bottom),
-    left: Math.round(rect.left),
-    width: Math.round(rect.width),
-    height: Math.round(rect.height)
-  };
-}
-
 function scanPage() {
   const galleries = collectSourcePages();
   syncMarkers(galleries);
@@ -204,8 +168,7 @@ function collectSourcePages() {
       // Some storefronts create their product gallery after document_idle.
       // Keep the lookup alive on the page root; a later mutation scan will
       // restore a successful result onto the preferred product target.
-      target: findDetailTarget() || document.body,
-      score: 1000
+      target: findDetailTarget() || document.body
     });
   }
 
