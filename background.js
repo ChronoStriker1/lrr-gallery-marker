@@ -41,7 +41,7 @@ chrome.storage.onChanged.addListener((changes, area) => {
 
 chrome.runtime.onMessage.addListener((request, _sender, sendResponse) => {
   if (request?.type === "checkGalleries") {
-    checkGalleries(request.urls || [], request.items || [])
+    checkGalleries(request.items || [])
       .then(sendResponse)
       .catch((error) => sendResponse({ ok: false, error: error.message }));
     return true;
@@ -71,7 +71,7 @@ async function migrateSettingsToLocal() {
   await chrome.storage.sync.remove(Object.keys(DEFAULTS));
 }
 
-async function checkGalleries(urls, items = []) {
+async function checkGalleries(items = []) {
   const settings = await getSettings();
   if (!settings.enabled) {
     return { ok: true, disabled: true, results: {} };
@@ -81,13 +81,10 @@ async function checkGalleries(urls, items = []) {
   }
   await ensureCacheLoaded();
 
-  const requestedItems = items.length
-    ? items
-    : urls.map((url) => ({ url, title: "" }));
   const normalizedItems = new Map();
 
-  for (const item of requestedItems) {
-    const url = normalizeSourceUrl(item.url);
+  for (const item of items) {
+    const url = item?.url;
     if (url && !normalizedItems.has(url)) {
       normalizedItems.set(url, {
         url,
@@ -219,7 +216,7 @@ async function useUrlFinder(galleryUrl, settings) {
 
   const data = await response.json();
   if (data.success === 1 && data.data?.id) {
-    return { exists: true, archiveId: data.data.id, matchedUrl: galleryUrl };
+    return { exists: true, archiveId: data.data.id };
   }
   return { exists: false };
 }
@@ -278,22 +275,8 @@ async function testConnection(server, apiKey) {
   return { ok: true, name: data.name, version: data.version };
 }
 
-function normalizeSourceUrl(value) {
-  try {
-    const url = new URL(value);
-    if (!/^https?:$/.test(url.protocol)) return null;
-    url.hostname = url.hostname.toLowerCase();
-    url.hash = "";
-    return url.href;
-  } catch {
-    return null;
-  }
-}
-
 function sourceUrlVariants(url) {
-  const normalized = normalizeSourceUrl(url);
-  if (!normalized) return [];
-  const parsed = new URL(normalized);
+  const parsed = new URL(url);
   const values = new Set();
   const addSpellings = (candidate) => {
     values.add(candidate);
@@ -302,7 +285,7 @@ function sourceUrlVariants(url) {
     values.add(candidate.replace(/^https?:\/\//, "").replace(/\/$/, ""));
   };
 
-  addSpellings(normalized);
+  addSpellings(url);
 
   // Storefronts and localized sites often append locale, affiliate, tracking,
   // or session query parameters after navigation. Source tags generally keep
@@ -314,7 +297,7 @@ function sourceUrlVariants(url) {
   }
 
   if (parsed.hostname.startsWith("www.")) {
-    addSpellings(normalized.replace("://www.", "://"));
+    addSpellings(url.replace("://www.", "://"));
     if (parsed.search) {
       const withoutQueryAndWww = new URL(parsed.href);
       withoutQueryAndWww.hostname = withoutQueryAndWww.hostname.replace(/^www\./, "");
@@ -322,7 +305,7 @@ function sourceUrlVariants(url) {
       addSpellings(withoutQueryAndWww.href);
     }
   } else {
-    addSpellings(normalized.replace("://", "://www."));
+    addSpellings(url.replace("://", "://www."));
     if (parsed.search) {
       const withoutQueryWithWww = new URL(parsed.href);
       withoutQueryWithWww.hostname = `www.${withoutQueryWithWww.hostname}`;
