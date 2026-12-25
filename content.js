@@ -22,6 +22,7 @@ const observer = new MutationObserver(() => {
   scanTimer = setTimeout(scanPage, 200);
 });
 observer.observe(document.documentElement, { childList: true, subtree: true });
+window.addEventListener("popstate", scanPage);
 
 chrome.runtime.onMessage.addListener((request, _sender, sendResponse) => {
   if (request?.type !== "inspectMarker") return;
@@ -61,22 +62,59 @@ function rectDetails(rect) {
 
 function scanPage() {
   const galleries = collectSourcePages();
-
-  // Reactive sites such as DLsite can replace a product gallery after the
-  // initial lookup. Restore a confirmed marker without another API request.
-  for (const gallery of galleries) {
-    const found = foundResults.get(gallery.url);
-    if (found && !gallery.target.querySelector(":scope > .lrr-gallery-marker")) {
-      addMarker(gallery.target, found.archiveId, found.matchType);
-    }
-  }
+  syncMarkers(galleries);
 
   const unchecked = galleries.filter(({ url }) => !checkedUrls.has(url));
   unchecked.forEach((gallery) => {
     checkedUrls.add(gallery.url);
     gallery.target.dataset.lrrMarkerState = "checking";
+    gallery.target.dataset.lrrMarkerUrl = gallery.url;
     checkGallery(gallery);
   });
+}
+
+function syncMarkers(galleries) {
+  const desired = new Map();
+  const activeTargets = new Map();
+  for (const gallery of galleries) {
+    if (!activeTargets.has(gallery.target)) {
+      activeTargets.set(gallery.target, gallery.url);
+    }
+    const found = foundResults.get(gallery.url);
+    if (found && !desired.has(gallery.target)) {
+      desired.set(gallery.target, { url: gallery.url, found });
+    }
+  }
+
+  for (const el of document.querySelectorAll("[data-lrr-marker-state]")) {
+    if (activeTargets.get(el) !== el.dataset.lrrMarkerUrl) {
+      delete el.dataset.lrrMarkerState;
+      delete el.dataset.lrrMarkerUrl;
+    }
+  }
+
+  for (const marker of document.querySelectorAll(".lrr-gallery-marker")) {
+    const parent = marker.parentElement;
+    const expected = parent && desired.get(parent);
+    if (!expected || marker.dataset.lrrMarkerUrl !== expected.url) {
+      removeMarker(marker);
+    }
+  }
+
+  for (const [target, { url, found }] of desired) {
+    addMarker(target, url, found.archiveId, found.matchType);
+  }
+}
+
+function removeMarker(marker) {
+  const parent = marker.parentElement;
+  marker.remove();
+  if (!parent || parent.querySelector(":scope > .lrr-gallery-marker")) return;
+  parent.classList.remove("lrr-gallery-marker-target");
+  if (parent.dataset.lrrMarkerState === "found") {
+    delete parent.dataset.lrrMarkerState;
+    delete parent.dataset.lrrMarkerUrl;
+  }
 }
 
 async function checkGallery(gallery) {
@@ -101,14 +139,21 @@ async function checkGallery(gallery) {
   const result = response.results?.[gallery.url];
   if (result?.exists) {
     foundResults.set(gallery.url, result);
-    addMarker(gallery.target, result.archiveId, result.matchType);
+    syncMarkers(collectSourcePages());
   } else {
-    gallery.target.dataset.lrrMarkerState = result?.error ? "error" : "missing";
+    const current = collectSourcePages().find((item) => item.url === gallery.url);
+    if (current) {
+      current.target.dataset.lrrMarkerState = result?.error ? "error" : "missing";
+      current.target.dataset.lrrMarkerUrl = gallery.url;
+    }
   }
 }
 
 function clearPending(gallery) {
-  delete gallery.target.dataset.lrrMarkerState;
+  if (gallery.target.dataset.lrrMarkerUrl === gallery.url) {
+    delete gallery.target.dataset.lrrMarkerState;
+    delete gallery.target.dataset.lrrMarkerUrl;
+  }
   checkedUrls.delete(gallery.url);
 }
 
@@ -231,13 +276,19 @@ function findCoverTarget(link) {
     : { element: link, score: 20 };
 }
 
-function addMarker(target, archiveId, matchType) {
-  if (target.querySelector(":scope > .lrr-gallery-marker")) return;
+function addMarker(target, url, archiveId, matchType) {
+  const existing = target.querySelector(":scope > .lrr-gallery-marker");
+  if (existing) {
+    if (existing.dataset.lrrMarkerUrl === url) return;
+    removeMarker(existing);
+  }
   target.classList.add("lrr-gallery-marker-target");
   target.dataset.lrrMarkerState = "found";
+  target.dataset.lrrMarkerUrl = url;
 
   const marker = document.createElement("span");
   marker.className = "lrr-gallery-marker";
+  marker.dataset.lrrMarkerUrl = url;
   marker.textContent = "✓";
   const matchLabel = matchType === "title" ? " — exact title match" : "";
   marker.title = `Already in LANraragi${matchLabel}${archiveId ? ` (archive ${archiveId})` : ""}`;
