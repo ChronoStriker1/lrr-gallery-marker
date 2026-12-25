@@ -279,7 +279,7 @@ function findDetailTarget() {
     "main img, article img, [class*='cover'] img, [class*='thumbnail'] img, " +
     "meta[property='og:image']"
   );
-  if (preferred?.tagName !== "META") return preferred?.closest("a, picture, figure, div") || preferred || document.body;
+  if (preferred && preferred.tagName !== "META") return preferred.closest("a, picture, figure, div") || preferred;
 
   return findLargestVisibleImageTarget("img") || document.body;
 }
