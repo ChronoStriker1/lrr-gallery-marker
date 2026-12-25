@@ -197,12 +197,29 @@ async function searchExactTitle(title, settings) {
 
 async function testConnection(server, apiKey) {
   if (!server?.trim()) throw new Error("Enter a server URL.");
-  const response = await fetch(`${cleanServerUrl(server)}/api/info`, {
-    headers: authHeaders(apiKey)
-  });
+  const baseUrl = cleanServerUrl(server);
+  const headers = authHeaders(apiKey);
+  const response = await fetch(`${baseUrl}/api/info`, { headers });
   if (!response.ok) throw new Error(`LANraragi returned HTTP ${response.status}.`);
   const data = await response.json();
   if (data.error) throw new Error(data.error);
+
+  const authResponse = await fetch(`${baseUrl}/api/plugins/all`, { headers });
+  if (!authResponse.ok) {
+    let authError = "";
+    try {
+      const authPayload = await authResponse.json();
+      if (authPayload?.error) authError = authPayload.error;
+    } catch {}
+    if (authResponse.status === 401) {
+      throw new Error(authError || "API key rejected (HTTP 401).");
+    }
+    throw new Error(authError || `LANraragi returned HTTP ${authResponse.status}.`);
+  }
+  const authPayload = await authResponse.json();
+  if (authPayload && !Array.isArray(authPayload) && authPayload.error) {
+    throw new Error(authPayload.error);
+  }
   return { ok: true, name: data.name, version: data.version };
 }
 
