@@ -2,6 +2,9 @@
 
 const checkedUrls = new Set();
 const foundResults = new Map();
+const retryState = new Map();
+const MAX_RETRIES = 3;
+const BASE_RETRY_DELAY_MS = 2000;
 // Domains found in the connected library's source tags. The current page is
 // checked on every domain; this list enables the more expensive result-grid
 // scan only where LANraragi actually has source material.
@@ -125,28 +128,61 @@ async function checkGallery(gallery) {
       items: [{ url: gallery.url, title: gallery.title }]
     });
   } catch (error) {
-    clearPending(gallery);
-    console.warn("LRR Gallery Marker:", error);
+    setTargetState(gallery.url, "error");
+    scheduleRetry(gallery.url, error);
     return;
   }
 
   if (!response?.ok) {
-    clearPending(gallery);
-    if (!response?.needsSetup) console.warn("LRR Gallery Marker:", response?.error);
+    if (response?.needsSetup) {
+      clearPending(gallery);
+      return;
+    }
+    setTargetState(gallery.url, "error");
+    scheduleRetry(gallery.url, response?.error || "Lookup failed.");
     return;
   }
 
   const result = response.results?.[gallery.url];
   if (result?.exists) {
+    clearRetry(gallery.url);
     foundResults.set(gallery.url, result);
     syncMarkers(collectSourcePages());
+  } else if (result?.error) {
+    setTargetState(gallery.url, "error");
+    scheduleRetry(gallery.url, result.error);
   } else {
-    const current = collectSourcePages().find((item) => item.url === gallery.url);
-    if (current) {
-      current.target.dataset.lrrMarkerState = result?.error ? "error" : "missing";
-      current.target.dataset.lrrMarkerUrl = gallery.url;
-    }
+    clearRetry(gallery.url);
+    setTargetState(gallery.url, "missing");
   }
+}
+
+function setTargetState(url, state) {
+  const current = collectSourcePages().find((item) => item.url === url);
+  if (current) {
+    current.target.dataset.lrrMarkerState = state;
+    current.target.dataset.lrrMarkerUrl = url;
+  }
+}
+
+function scheduleRetry(url, error) {
+  console.warn("LRR Gallery Marker:", error);
+  const state = retryState.get(url) || { attempts: 0, timer: null };
+  if (state.attempts >= MAX_RETRIES || state.timer) return;
+  const delay = BASE_RETRY_DELAY_MS * (2 ** state.attempts);
+  state.attempts += 1;
+  state.timer = setTimeout(() => {
+    state.timer = null;
+    checkedUrls.delete(url);
+    scanPage();
+  }, delay);
+  retryState.set(url, state);
+}
+
+function clearRetry(url) {
+  const state = retryState.get(url);
+  if (state?.timer) clearTimeout(state.timer);
+  retryState.delete(url);
 }
 
 function clearPending(gallery) {
