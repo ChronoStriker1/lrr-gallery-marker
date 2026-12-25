@@ -335,8 +335,13 @@ function sourceUrlVariants(url) {
   // interchanged by LANraragi importers.
   if (/^(?:www\.)?(?:e-hentai|exhentai)\.org$/.test(parsed.hostname)) {
     const alternateHost = parsed.hostname.includes("exhentai") ? "e-hentai.org" : "exhentai.org";
-    parsed.hostname = alternateHost;
-    addSpellings(parsed.href);
+    const alternate = new URL(parsed.href);
+    alternate.hostname = alternateHost;
+    addSpellings(alternate.href);
+    if (alternate.search) {
+      alternate.search = "";
+      addSpellings(alternate.href);
+    }
   }
 
   // Doujin.io redirects the stable numeric source URL to a generated slug.
