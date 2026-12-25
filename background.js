@@ -9,10 +9,16 @@ const DEFAULTS = {
   cacheMinutes: 10
 };
 
+const CACHE_STORAGE_KEY = "lrrResultCache";
+const MAX_CACHE_ENTRIES = 1000;
+const cacheStorage = chrome.storage.session || chrome.storage.local;
 const resultCache = new Map();
 const inFlight = new Map();
 const workQueue = [];
 let activeChecks = 0;
+let cacheLoaded = false;
+let cacheLoadPromise = null;
+let cacheGeneration = 0;
 const settingsReady = migrateSettingsToLocal();
 
 chrome.runtime.onInstalled.addListener(({ reason }) => {
@@ -25,7 +31,11 @@ chrome.action.onClicked.addListener(() => chrome.runtime.openOptionsPage());
 
 chrome.storage.onChanged.addListener((changes, area) => {
   if (area === "local" && (changes.server || changes.apiKey)) {
+    cacheGeneration += 1;
     resultCache.clear();
+    cacheLoaded = true;
+    cacheLoadPromise = null;
+    Promise.resolve(cacheStorage.remove(CACHE_STORAGE_KEY)).catch(() => {});
   }
 });
 
@@ -69,6 +79,7 @@ async function checkGalleries(urls, items = []) {
   if (!settings.server.trim()) {
     return { ok: false, needsSetup: true, error: "LANraragi server is not configured." };
   }
+  await ensureCacheLoaded();
 
   const requestedItems = items.length
     ? items
@@ -97,13 +108,53 @@ async function checkGalleries(urls, items = []) {
   return { ok: true, results: Object.fromEntries(entries) };
 }
 
+function cacheMaxAgeMs(settings) {
+  return Math.max(1, Number(settings.cacheMinutes) || DEFAULTS.cacheMinutes) * 60_000;
+}
+
+async function ensureCacheLoaded() {
+  if (cacheLoaded) return;
+  if (!cacheLoadPromise) {
+    const gen = cacheGeneration;
+    cacheLoadPromise = Promise.resolve(cacheStorage.get(CACHE_STORAGE_KEY))
+      .then((stored) => {
+        if (gen !== cacheGeneration) return;
+        const entries = stored?.[CACHE_STORAGE_KEY];
+        if (entries && typeof entries === "object") {
+          for (const [key, entry] of Object.entries(entries)) {
+            if (entry && typeof entry.timestamp === "number" && entry.value) {
+              resultCache.set(key, entry);
+            }
+          }
+        }
+        cacheLoaded = true;
+      })
+      .catch(() => {
+        if (gen === cacheGeneration) cacheLoaded = true;
+      });
+  }
+  await cacheLoadPromise;
+}
+
+function persistCache(maxAge) {
+  const now = Date.now();
+  for (const [key, entry] of resultCache) {
+    if (now - entry.timestamp >= maxAge) resultCache.delete(key);
+  }
+  while (resultCache.size > MAX_CACHE_ENTRIES) {
+    resultCache.delete(resultCache.keys().next().value);
+  }
+  Promise.resolve(cacheStorage.set({ [CACHE_STORAGE_KEY]: Object.fromEntries(resultCache) })).catch(() => {});
+}
+
 function enqueueCheck(url, title, settings) {
   const cacheKey = `${url}\n${settings.matchByTitle ? normalizeTitle(title) : ""}`;
   const cached = resultCache.get(cacheKey);
-  const maxAge = Math.max(1, Number(settings.cacheMinutes) || DEFAULTS.cacheMinutes) * 60_000;
+  const maxAge = cacheMaxAgeMs(settings);
   if (cached && Date.now() - cached.timestamp < maxAge) {
     return Promise.resolve(cached.value);
   }
+  if (cached) resultCache.delete(cacheKey);
   if (inFlight.has(cacheKey)) {
     return inFlight.get(cacheKey);
   }
@@ -124,9 +175,13 @@ function drainQueue() {
   while (activeChecks < limit && workQueue.length) {
     const job = workQueue.shift();
     activeChecks += 1;
+    const gen = cacheGeneration;
     checkUrlVariants(job.url, job.title, job.settings)
       .then((value) => {
-        resultCache.set(job.cacheKey, { timestamp: Date.now(), value });
+        if (gen === cacheGeneration) {
+          resultCache.set(job.cacheKey, { timestamp: Date.now(), value });
+          persistCache(cacheMaxAgeMs(job.settings));
+        }
         job.resolve(value);
       })
       .catch(job.reject)
