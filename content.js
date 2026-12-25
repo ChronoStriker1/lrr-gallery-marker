@@ -89,7 +89,8 @@ async function checkGallery(gallery) {
   try {
     response = await chrome.runtime.sendMessage({
       type: "checkGalleries",
-      items: [{ url: gallery.url, title: gallery.title }]
+      url: gallery.url,
+      title: gallery.title
     });
   } catch (error) {
     setTargetState(gallery.url, "error");
@@ -107,14 +108,11 @@ async function checkGallery(gallery) {
     return;
   }
 
-  const result = response.results?.[gallery.url];
+  const result = response.result;
   if (result?.exists) {
     clearRetry(gallery.url);
     foundResults.set(gallery.url, result);
     syncMarkers(collectSourcePages());
-  } else if (result?.error) {
-    setTargetState(gallery.url, "error");
-    scheduleRetry(gallery.url, result.error);
   } else {
     clearRetry(gallery.url);
     setTargetState(gallery.url, "missing");

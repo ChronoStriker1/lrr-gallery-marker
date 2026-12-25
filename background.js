@@ -41,7 +41,7 @@ chrome.storage.onChanged.addListener((changes, area) => {
 
 chrome.runtime.onMessage.addListener((request, _sender, sendResponse) => {
   if (request?.type === "checkGalleries") {
-    checkGalleries(request.items || [])
+    checkGallery(request.url, request.title)
       .then(sendResponse)
       .catch((error) => sendResponse({ ok: false, error: error.message }));
     return true;
@@ -71,38 +71,20 @@ async function migrateSettingsToLocal() {
   await chrome.storage.sync.remove(Object.keys(DEFAULTS));
 }
 
-async function checkGalleries(items = []) {
+async function checkGallery(url, title) {
   const settings = await getSettings();
   if (!settings.enabled) {
-    return { ok: true, disabled: true, results: {} };
+    return { ok: true, disabled: true };
   }
   if (!settings.server.trim()) {
     return { ok: false, needsSetup: true, error: "LANraragi server is not configured." };
   }
-  await ensureCacheLoaded();
-
-  const normalizedItems = new Map();
-
-  for (const item of items) {
-    const url = item?.url;
-    if (url && !normalizedItems.has(url)) {
-      normalizedItems.set(url, {
-        url,
-        title: typeof item.title === "string" ? item.title.trim() : ""
-      });
-    }
+  if (!url) {
+    return { ok: true, result: { exists: false } };
   }
-
-  const entries = await Promise.all([...normalizedItems.values()].map(async ({ url, title }) => {
-    try {
-      const result = await enqueueCheck(url, title, settings);
-      return [url, result];
-    } catch (error) {
-      return [url, { exists: false, error: error.message }];
-    }
-  }));
-
-  return { ok: true, results: Object.fromEntries(entries) };
+  await ensureCacheLoaded();
+  const result = await enqueueCheck(url, typeof title === "string" ? title.trim() : "", settings);
+  return { ok: true, result };
 }
 
 function cacheMaxAgeMs(settings) {
