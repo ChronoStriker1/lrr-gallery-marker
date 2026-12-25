@@ -32,7 +32,6 @@ async function loadSettings() {
 
 async function saveSettings() {
   const status = document.querySelector("#saveStatus");
-  status.classList.remove("error");
   await chrome.storage.local.set(readForm());
   status.textContent = "Saved. Reload open source-site tabs to apply immediately.";
 }
